@@ -1,2 +1,6 @@
 ﻿temp_uploads/
 __pycache__/
+.env
+.env.*
+.venv/
+*.pyc
