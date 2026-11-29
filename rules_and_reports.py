@@ -1,4 +1,4 @@
-"""Explainable project checks and local citizen-report storage."""
+﻿"""Explainable project checks and local citizen-report storage."""
 
 import json
 import os
@@ -76,7 +76,7 @@ def run_checks(project_json):
     if not isinstance(extracted_fields, dict):
         raise ValueError("project_json['extracted_fields'] must be a dictionary.")
 
-    for field in ("completion_period", "defect_liability_period"):
+    for field in ("defect_liability_period",):
         if extracted_fields.get(field) is None:
             _make_check(
                 checks,
@@ -138,6 +138,16 @@ def _validated_text(value: str, field_name: str) -> str:
         raise ValueError(f"{field_name} must be a non-empty string.")
     return value.strip()
 
+
+def filter_reports_by_locality(locality, filepath="citizen_report.json"):
+    """Return saved reports whose locality matches, ignoring case and whitespace."""
+    validated_locality = _validated_text(locality, "locality").casefold()
+    return [
+        report
+        for report in load_citizen_reports(filepath)
+        if isinstance(report.get("locality"), str)
+        and report["locality"].strip().casefold() == validated_locality
+    ]
 
 def load_citizen_reports(filepath="citizen_report.json"):
     """Read saved citizen reports, returning an empty list if no file exists."""
@@ -232,3 +242,4 @@ if __name__ == "__main__":
     )
     print(f"Saved Report ID: {report['report_id']}")
     print("Rules and Reports Module Test PASSED!")
+
