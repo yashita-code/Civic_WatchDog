@@ -159,6 +159,30 @@ except ImportError:
     def load_citizen_reports():
         return list()
 
+ENDORSEMENTS_FILE = "report_endorsements.json"
+
+
+def load_endorsements() -> Dict[str, int]:
+    """Loads community 'Me Too / Affected' counts per report_id."""
+    if not os.path.exists(ENDORSEMENTS_FILE):
+        return dict()
+    try:
+        import json
+        with open(ENDORSEMENTS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else dict()
+    except Exception:
+        return dict()
+
+
+def add_endorsement(report_id: str) -> int:
+    """Increments community confirmation count for a report and saves it."""
+    import json
+    counts = load_endorsements()
+    counts[report_id] = int(counts.get(report_id, 1)) + 1
+    with open(ENDORSEMENTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(counts, f, indent=2)
+    return counts[report_id]
 
 # System 2: Session State Initialization
 if "stored_projects" not in st.session_state:
@@ -273,14 +297,17 @@ with tab2:
         "Please do not include personal phone numbers, home addresses, or faces."
     )
 
-    col_form, col_feed = st.columns([1, 1])
+    if "endorsed_ids" not in st.session_state:
+        st.session_state.endorsed_ids = set()
+
+    col_form, col_feed = st.columns([1, 1.15])
 
     with col_form:
         st.subheader("📝 Submit Issue Report")
         with st.form("citizen_form", clear_on_submit=True):
             cat_label = st.selectbox(
                 "Issue Category",
-                ["Drainage", "Potholes", "Garbage", "Water", "Streetlights", "Other"],
+                ["Drainage", "Potholes", "Garbage"],
             )
             loc = st.text_input("Locality / Area", value="Chikhloli, Ambernath")
             land = st.text_input("Landmark / Nearest Street", placeholder="e.g., Near Railway Crossing")
@@ -293,18 +320,10 @@ with tab2:
             submitted = st.form_submit_button("📢 Submit Report to Civic-Watchdog", type="primary")
             if submitted:
                 if desc.strip() and loc.strip():
-                    category_map = {
-                        "Drainage": "drainage",
-                        "Potholes": "potholes",
-                        "Garbage": "garbage",
-                        "Water": "water",
-                        "Streetlights": "streetlights",
-                        "Other": "other",
-                    }
                     new_rep = save_citizen_report(
-                        category=category_map.get(cat_label, "other"),
+                        category=cat_label.lower(),
                         locality=loc.strip(),
-                        landmark=land.strip(),
+                        landmark=land.strip() or "Not specified",
                         description=desc.strip(),
                         duration=dur,
                     )
@@ -315,9 +334,29 @@ with tab2:
 
     with col_feed:
         st.subheader("📢 Live Community Report Feed")
+        sort_mode = st.radio(
+            "Sort issues by:",
+            ["Most Affected Citizens", "Newest First"],
+            horizontal=True,
+        )
+
         reports = load_citizen_reports()
+        endorsements = load_endorsements()
+
         if reports:
-            for r in reversed(reports):
+            # Attach community confirmation count (default 1 = original reporter)
+            enriched = list()
+            for r in reports:
+                rid = r.get("report_id", "NEED-XXXX")
+                count = int(endorsements.get(rid, 1))
+                enriched.append((count, r))
+
+            if sort_mode == "Most Affected Citizens":
+                enriched.sort(key=lambda item: item[0], reverse=True)
+            else:
+                enriched.reverse()
+
+            for count, r in enriched:
                 rep_id = r.get("report_id", "NEED-XXXX")
                 cat_text = str(r.get("category", "other")).replace("_", " ").title()
                 loc_text = r.get("locality", "Unknown")
@@ -327,12 +366,27 @@ with tab2:
                 date_text = str(r.get("submitted_at", ""))[:10]
 
                 with st.container(border=True):
-                    st.markdown(f"**📍 {rep_id} — {cat_text}** ({loc_text})")
+                    top_l, top_r = st.columns([3, 1.4])
+                    with top_l:
+                        st.markdown(f"**📍 {rep_id} — {cat_text}** ({loc_text})")
+                    with top_r:
+                        already_voted = rep_id in st.session_state.endorsed_ids
+                        btn_label = f"👍 Affected ({count})" if not already_voted else f"✅ Agreed ({count})"
+                        if st.button(btn_label, key=f"endorse_{rep_id}", disabled=already_voted, use_container_width=True):
+                            add_endorsement(rep_id)
+                            st.session_state.endorsed_ids.add(rep_id)
+                            st.toast(f"Added your confirmation to {rep_id}", icon="👍")
+                            st.rerun()
+
                     st.write(f"**Landmark:** {land_text}")
                     st.write(desc_text)
-                    st.caption(f"Status: `{status_text}` | Submitted: {date_text}")
+                    st.caption(
+                        f"Community confirmations: {count} resident(s) (unverified community reports) • "
+                        f"Status: `{status_text}` • Submitted: {date_text}"
+                    )
         else:
             st.info("No neighbourhood reports submitted yet. Use the form on the left to add one.")
+
 
 # TAB 3: VISUAL ANALYTICS DASHBOARD
 with tab3:
