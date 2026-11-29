@@ -159,30 +159,54 @@ except ImportError:
     def load_citizen_reports():
         return list()
 
+import uuid
+import json
+
 ENDORSEMENTS_FILE = "report_endorsements.json"
 
 
-def load_endorsements() -> Dict[str, int]:
-    """Loads community 'Me Too / Affected' counts per report_id."""
+def get_anonymous_citizen_id() -> str:
+    """Assigns a persistent anonymous token in the URL query params so reloads keep vote state."""
+    cid = st.query_params.get("citizen_id")
+    if not cid:
+        cid = uuid.uuid4().hex[:12]
+        st.query_params["citizen_id"] = cid
+    return str(cid)
+
+
+def load_endorsements() -> Dict[str, List[str]]:
+    """Loads list of unique anonymous citizen tokens per report_id."""
     if not os.path.exists(ENDORSEMENTS_FILE):
         return dict()
     try:
-        import json
         with open(ENDORSEMENTS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, dict) else dict()
+            if not isinstance(data, dict):
+                return dict()
+            # Migrate any legacy integer counts cleanly to a list of tokens
+            normalized: Dict[str, List[str]] = dict()
+            for rid, val in data.items():
+                if isinstance(val, list):
+                    normalized[rid] = val
+                elif isinstance(val, int) and val > 1:
+                    normalized[rid] = [f"legacy_{i}" for i in range(val - 1)]
+                else:
+                    normalized[rid] = list()
+            return normalized
     except Exception:
         return dict()
 
 
-def add_endorsement(report_id: str) -> int:
-    """Increments community confirmation count for a report and saves it."""
-    import json
-    counts = load_endorsements()
-    counts[report_id] = int(counts.get(report_id, 1)) + 1
-    with open(ENDORSEMENTS_FILE, "w", encoding="utf-8") as f:
-        json.dump(counts, f, indent=2)
-    return counts[report_id]
+def add_endorsement(report_id: str, citizen_id: str) -> int:
+    """Records one unique endorsement per anonymous citizen_id and returns total affected count."""
+    data = load_endorsements()
+    voters = data.get(report_id, list())
+    if citizen_id not in voters:
+        voters.append(citizen_id)
+        data[report_id] = voters
+        with open(ENDORSEMENTS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    return 1 + len(voters)
 
 # System 2: Session State Initialization
 if "stored_projects" not in st.session_state:
@@ -332,8 +356,9 @@ with tab2:
                 else:
                     st.error("Please enter both a locality and a description before submitting.")
 
-    with col_feed:
-        st.subheader("📢 Live Community Report Feed")
+        with col_feed:
+            st.subheader("📢 Live Community Report Feed")
+            citizen_id = get_anonymous_citizen_id()
         sort_mode = st.radio(
             "Sort issues by:",
             ["Most Affected Citizens", "Newest First"],
@@ -344,19 +369,19 @@ with tab2:
         endorsements = load_endorsements()
 
         if reports:
-            # Attach community confirmation count (default 1 = original reporter)
             enriched = list()
             for r in reports:
                 rid = r.get("report_id", "NEED-XXXX")
-                count = int(endorsements.get(rid, 1))
-                enriched.append((count, r))
+                voters = endorsements.get(rid, list())
+                count = 1 + len(voters)
+                enriched.append((count, voters, r))
 
             if sort_mode == "Most Affected Citizens":
                 enriched.sort(key=lambda item: item[0], reverse=True)
             else:
                 enriched.reverse()
 
-            for count, r in enriched:
+            for count, voters, r in enriched:
                 rep_id = r.get("report_id", "NEED-XXXX")
                 cat_text = str(r.get("category", "other")).replace("_", " ").title()
                 loc_text = r.get("locality", "Unknown")
@@ -370,12 +395,11 @@ with tab2:
                     with top_l:
                         st.markdown(f"**📍 {rep_id} — {cat_text}** ({loc_text})")
                     with top_r:
-                        already_voted = rep_id in st.session_state.endorsed_ids
+                        already_voted = citizen_id in voters
                         btn_label = f"👍 Affected ({count})" if not already_voted else f"✅ Agreed ({count})"
                         if st.button(btn_label, key=f"endorse_{rep_id}", disabled=already_voted, use_container_width=True):
-                            add_endorsement(rep_id)
-                            st.session_state.endorsed_ids.add(rep_id)
-                            st.toast(f"Added your confirmation to {rep_id}", icon="👍")
+                            add_endorsement(rep_id, citizen_id)
+                            st.toast(f"Recorded your confirmation for {rep_id}", icon="👍")
                             st.rerun()
 
                     st.write(f"**Landmark:** {land_text}")
@@ -386,7 +410,7 @@ with tab2:
                     )
         else:
             st.info("No neighbourhood reports submitted yet. Use the form on the left to add one.")
-
+    
 
 # TAB 3: VISUAL ANALYTICS DASHBOARD
 with tab3:
