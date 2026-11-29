@@ -34,5 +34,17 @@
     "public_display_consent": false,
     "submitted_at": "2026-11-24T12:08:08Z",
     "status": "received_by_civic_watchdog"
+  },
+  {
+    "report_id": "NEED-0004",
+    "category": "drainage",
+    "locality": "Chikhloli, Ambernath",
+    "landmark": "near railway station",
+    "description": "Waterlogging near railway crossing",
+    "duration": "ongoing",
+    "impact": "Waterlogging",
+    "public_display_consent": false,
+    "submitted_at": "2026-11-24T13:01:42Z",
+    "status": "received_by_civic_watchdog"
   }
 ]
